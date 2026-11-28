@@ -171,7 +171,10 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
         CacheEpoch Epoch,
         string DefinitionStamp,
         long StyleRevision,
-        string IconStamp);
+        string IconStamp,
+        // 依赖全文档标题大纲的块（如锚点矩阵）必须记住上一帧的大纲戳：
+        // 大纲变化时即便自身子树没变也要重渲染，不能靠签名或前缀复用来判定。
+        string OutlineStamp);
 
     private sealed class IncrementalBaseline
     {
@@ -207,6 +210,9 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
         public List<FrameBlock> FrameBlocks { get; } = new();
         public BlockCounters Counters { get; set; }
         public bool SawNonCacheableBlock { get; set; }
+
+        /// <summary>整篇标题大纲的规范串：只为一帧内出现“大纲派生块”时懒计算一次。</summary>
+        public string? OutlineStamp { get; set; }
     }
 
     private readonly object _blockCacheGate = new();
@@ -478,7 +484,13 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
     private void RenderBlockBoundary(MarkdownNode node, RenderContext ctx)
     {
         ctx.Counters = ctx.Counters with { Total = ctx.Counters.Total + 1 };
-        if (TryReusePrefixBlock(node, ctx))
+
+        // 输出依赖全文档标题大纲的块（子树含锚点矩阵）：大纲是它的输入之一，
+        // 不能只靠节点引用或自身子树签名判断复用，否则改标题后矩阵仍停在旧标题。
+        var usesDocumentOutline = SubtreeUsesDocumentOutline(node);
+        var outlineStamp = usesDocumentOutline ? GetOutlineStamp(ctx) : string.Empty;
+
+        if (TryReusePrefixBlock(node, ctx, usesDocumentOutline))
         {
             return;
         }
@@ -488,6 +500,10 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
         {
             _blockCache.TryGetValue(node.Id, out entry);
         }
+
+        var outlineChanged = usesDocumentOutline
+            && entry is not null
+            && !string.Equals(entry.OutlineStamp, outlineStamp, StringComparison.Ordinal);
 
         // 引用级签名备忘：同节点对象 + 同纪元 + 同定义聚合指纹 + 同修订号 + 同图标快照时，
         // 子树内容与元素定义都未变，跳过整棵子树哈希（大文档流式追加帧的主要 O(N) 成本之一）。
@@ -502,6 +518,8 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
             && entry.StyleRevision == ctx.StyleRevision
             && string.Equals(entry.IconStamp, IconStampFor(ctx), StringComparison.Ordinal)
             && ReferenceEquals(entry.Node, node)
+            // 大纲派生块的可见输入在子树之外：大纲变了必须重算，不能照抄上一帧签名。
+            && !outlineChanged
             // 引用派生值（序号/slug）依赖整篇文档里同 kind 的出现顺序：
             // 前面插入/删除同 kind 块不改变本节点的字节，却会改变引用值，必须跳过备忘重算签名。
             && !NodeStructureUsesRef(node))
@@ -515,7 +533,7 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
             signature = ComputeBlockSignature(node, ctx);
         }
 
-        if (entry is not null && entry.Signature == signature)
+        if (entry is not null && entry.Signature == signature && !outlineChanged)
         {
             if (ctx.AssembleHtml)
             {
@@ -560,7 +578,8 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
                     ctx.Epoch,
                     ctx.Definitions.Aggregate,
                     ctx.StyleRevision,
-                    IconStampFor(ctx));
+                    IconStampFor(ctx),
+                    outlineStamp);
             }
         }
 
@@ -590,7 +609,9 @@ internal sealed partial class HtmlRenderer : IDocumentRenderer, IIncrementalPrev
             Fragment = fragmentHtml,
             Signature = signature,
             Node = node,
-            PreviousSignature = entry?.Signature
+            // 大纲变化时签名哈希本身可以不变（哈希不折叠大纲），必须显式标记为“已变”，
+            // 否则补丁链会把它当幸存未变块而漏发 upsert。
+            PreviousSignature = outlineChanged ? null : entry?.Signature
         });
     }
 

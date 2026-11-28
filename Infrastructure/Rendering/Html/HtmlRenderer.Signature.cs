@@ -58,6 +58,67 @@ internal sealed partial class HtmlRenderer
         return hash.ToString("x16", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// 块（含任意层级子树）是否从整篇文档的标题大纲派生内容。锚点矩阵是内置生成器，
+    /// 它在渲染时遍历文档根收集标题，输出不属于自身子树；这类块的失效输入必须
+    /// 显式带上大纲戳，不能只由子树签名或节点引用决定。
+    /// </summary>
+    private static bool SubtreeUsesDocumentOutline(MarkdownNode node)
+    {
+        if (node.Type == NodeType.AnchorMatrix)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            if (SubtreeUsesDocumentOutline(node.Children[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 整篇标题大纲的规范串：按文档顺序折叠每个标题的层级、slug 与文本。
+    /// 一帧内只计算一次；只在大纲派生块出现时才需要。
+    /// </summary>
+    private string GetOutlineStamp(RenderContext ctx)
+    {
+        if (ctx.OutlineStamp is not null)
+        {
+            return ctx.OutlineStamp;
+        }
+
+        var root = _activeDocument?.Root;
+        if (root is null)
+        {
+            return ctx.OutlineStamp = string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        AppendOutlineStamp(root, builder);
+        return ctx.OutlineStamp = builder.ToString();
+    }
+
+    private static void AppendOutlineStamp(MarkdownNode node, StringBuilder builder)
+    {
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            var child = node.Children[i];
+            if (child.Type == NodeType.Heading)
+            {
+                builder.Append(child.Level ?? 0).Append('\u001f')
+                    .Append(GetAttribute(child, "slug") ?? string.Empty).Append('\u001f')
+                    .Append((child.Text ?? string.Empty).Trim()).Append('\u001e');
+            }
+
+            AppendOutlineStamp(child, builder);
+        }
+    }
+
     // 递归折叠整棵子树：未闭合围栏等块节点自身 RawMarkdown 只有开栏行
     // （转换器伪 Range），实际内容在子节点上，不递归会命中陈旧片段。
     private ulong FoldNodeSignature(

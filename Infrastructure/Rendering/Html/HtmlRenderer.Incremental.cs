@@ -314,10 +314,18 @@ internal sealed partial class HtmlRenderer
     /// 前缀未断且节点仍是上一帧那个对象时，片段与签名都不可能变。
     /// 引用结构依赖同 kind 出现顺序，不能纳入这条路径。
     /// </summary>
-    private bool TryReusePrefixBlock(MarkdownNode node, RenderContext ctx)
+    private bool TryReusePrefixBlock(MarkdownNode node, RenderContext ctx, bool usesDocumentOutline)
     {
         if (!_prefixOpen || _reuseFrame is not { } frame)
         {
+            return false;
+        }
+
+        // 大纲派生块的片段依赖子树之外的标题；即便节点对象被增量解析复用也不能走前缀快照，
+        // 否则它的旧片段会一路原样复用。关闭本帧前缀复用，交给块缓存 + 大纲戳判定。
+        if (usesDocumentOutline)
+        {
+            _prefixOpen = false;
             return false;
         }
 
