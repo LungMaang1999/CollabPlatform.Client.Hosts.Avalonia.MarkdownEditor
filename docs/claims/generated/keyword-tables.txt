@@ -1,0 +1,22 @@
+# code
+image
+img
+latex
+math
+mermaid
+qr
+qrcode
+# prime
+ancient-poem
+ancient-poetry
+ci
+image
+img
+poem
+poetry
+qu
+radar
+shi
+spider
+timeline
+verse
