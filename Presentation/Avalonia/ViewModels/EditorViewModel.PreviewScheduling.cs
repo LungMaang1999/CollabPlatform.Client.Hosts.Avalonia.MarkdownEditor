@@ -136,7 +136,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                         }
                         else
                         {
-                            HtmlPreview = fullHtml!;
+                            var fullHtmlValue = fullHtml!;
+                            var changed = !string.Equals(_htmlPreview, fullHtmlValue, StringComparison.Ordinal);
+                            HtmlPreview = fullHtmlValue;
+                            // 全量正文即使与上一次全量完全相同，也必须通知预览宿主：
+                            // 中间可能已经叠加过补丁，预览 DOM 早已不等于这份全量 HTML。
+                            // 典型场景：新增标题后删除该标题，正文回到旧全量快照，
+                            // 若按字符串相等抑制通知，锚点矩阵等派生内容会停在补丁后的旧值。
+                            if (!changed)
+                            {
+                                OnPropertyChanged(nameof(HtmlPreview));
+                            }
                             HtmlPatch = null;
                         }
 
