@@ -132,7 +132,15 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                         _publishedPreviewVersion++;
                         if (patchJson is not null)
                         {
+                            // 补丁同样不能按字符串相等抑制通知：剪贴/剪切等操作可能
+                            // 产出与上一帧相同的补丁载荷，但版本号已经推进，宿主必须
+                            // 重新对一遍 DOM，否则大纲已更新而预览停在旧状态。
+                            var patchChanged = !string.Equals(_htmlPatch, patchJson, StringComparison.Ordinal);
                             HtmlPatch = patchJson;
+                            if (!patchChanged)
+                            {
+                                OnPropertyChanged(nameof(HtmlPatch));
+                            }
                         }
                         else
                         {
